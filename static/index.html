@@ -1,0 +1,719 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Élections France — Carte interactive</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Segoe UI', system-ui, sans-serif; background: #0f0f1a; color: #f0f0f0; }
+
+#header {
+  background: linear-gradient(135deg, #0f0f1a 0%, #1a1a3e 100%);
+  color: white; padding: 12px 20px;
+  display: flex; align-items: center; justify-content: space-between;
+  flex-wrap: wrap; gap: 8px;
+  border-bottom: 1px solid rgba(255,255,255,0.08);
+  height: 56px;
+}
+#header h1 { font-size: 1.1rem; font-weight: 600; letter-spacing: -0.3px; }
+#header .subtitle { font-size: 0.72rem; opacity: 0.5; margin-top: 1px; }
+#header .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+#header select {
+  padding: 5px 10px; border-radius: 6px;
+  border: 1px solid rgba(255,255,255,0.2);
+  background: rgba(255,255,255,0.07); color: white; font-size: 0.8rem;
+  cursor: pointer;
+}
+#header select:focus { outline: 2px solid #4a9eff; }
+#header select option { color: #111; background: white; }
+
+#main { display: flex; height: calc(100vh - 56px); }
+
+#map-container { flex: 1; position: relative; }
+#map { height: 100%; width: 100%; }
+
+/* Sidebar */
+#sidebar {
+  width: 360px; min-width: 360px; background: #13131f;
+  overflow-y: auto; border-left: 1px solid rgba(255,255,255,0.07);
+  transition: min-width 0.25s, width 0.25s;
+}
+#sidebar.collapsed { width: 0; min-width: 0; overflow: hidden; }
+
+.s-section { padding: 14px 16px; border-bottom: 1px solid rgba(255,255,255,0.06); }
+.s-section h2 { font-size: 0.9rem; font-weight: 700; margin-bottom: 10px; }
+.s-section h3 { font-size: 0.72rem; font-weight: 600; color: #888;
+  text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 8px; }
+
+.stat-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 10px; }
+.stat-card { background: rgba(255,255,255,0.05); border-radius: 7px; padding: 8px 10px; text-align: center; }
+.stat-card .v { font-size: 1.05rem; font-weight: 700; }
+.stat-card .l { font-size: 0.62rem; color: #888; text-transform: uppercase; letter-spacing: 0.4px; margin-top: 1px; }
+
+.result-row {
+  display: flex; align-items: center; padding: 5px 7px; margin-bottom: 4px;
+  border-radius: 6px; cursor: pointer; position: relative; overflow: hidden;
+  transition: background 0.15s;
+}
+.result-row:hover { background: rgba(255,255,255,0.06); }
+.result-row.hl { outline: 1.5px solid #4a9eff; background: rgba(74,158,255,0.08); }
+.result-row .bg { position: absolute; left: 0; top: 0; bottom: 0; opacity: 0.12; z-index: 0; }
+.result-row > * { position: relative; z-index: 1; }
+.result-row .dot { width: 8px; height: 8px; border-radius: 50%; margin-right: 7px; flex-shrink: 0; }
+.result-row .name { flex: 1; font-size: 0.77rem; font-weight: 500; line-height: 1.2; }
+.result-row .pct { font-size: 0.85rem; font-weight: 700; margin-left: 8px; white-space: nowrap; }
+.result-row .votes { font-size: 0.67rem; color: #777; margin-left: 5px; white-space: nowrap; }
+.badge { display: inline-block; font-size: 0.55rem; background: #f59e0b; color: #000;
+  padding: 1px 5px; border-radius: 8px; font-weight: 800; margin-left: 4px; vertical-align: middle; }
+
+/* Legend */
+#legend {
+  position: absolute; bottom: 20px; left: 14px; background: rgba(15,15,26,0.92);
+  border: 1px solid rgba(255,255,255,0.12);
+  border-radius: 10px; padding: 10px 14px;
+  box-shadow: 0 2px 16px rgba(0,0,0,0.5); z-index: 900;
+  font-size: 0.72rem; max-width: 260px; color: #eee;
+}
+#legend h4 { margin-bottom: 7px; font-size: 0.77rem; font-weight: 700; }
+.leg-item { display: flex; align-items: center; gap: 6px; padding: 2px 4px;
+  border-radius: 4px; cursor: pointer; margin-bottom: 3px; }
+.leg-item:hover { background: rgba(255,255,255,0.07); }
+.leg-item .sw { width: 11px; height: 11px; border-radius: 3px; flex-shrink: 0; }
+.grad-bar { display: flex; align-items: center; gap: 7px; margin-top: 4px; }
+.grad-bar .bar { flex: 1; height: 10px; border-radius: 3px; }
+.grad-bar span { font-size: 0.67rem; color: #888; }
+
+/* Tooltip */
+#tooltip {
+  position: absolute; z-index: 950;
+  background: rgba(15,15,26,0.95); border: 1px solid rgba(255,255,255,0.12);
+  padding: 8px 12px; border-radius: 8px;
+  box-shadow: 0 2px 12px rgba(0,0,0,0.6);
+  pointer-events: none; font-size: 0.77rem; display: none; max-width: 240px;
+}
+#tooltip .tt { font-weight: 700; margin-bottom: 3px; font-size: 0.82rem; }
+#tooltip .ts { color: #aaa; margin-bottom: 2px; font-size: 0.72rem; }
+#tooltip .tw { font-weight: 600; margin-top: 4px; }
+
+/* Loading overlay */
+#loading {
+  position: absolute; inset: 0; background: rgba(15,15,26,0.8);
+  display: flex; align-items: center; justify-content: center;
+  z-index: 2000; font-size: 1rem; color: #aaa;
+  flex-direction: column; gap: 12px;
+}
+.spinner {
+  width: 36px; height: 36px; border: 3px solid rgba(255,255,255,0.15);
+  border-top-color: #4a9eff; border-radius: 50%; animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Toggle sidebar btn */
+#toggleBtn {
+  position: absolute; top: 10px; right: 10px; z-index: 1000;
+  background: rgba(15,15,26,0.9); border: 1px solid rgba(255,255,255,0.15);
+  border-radius: 50%; width: 32px; height: 32px;
+  color: white; cursor: pointer; font-size: 0.9rem;
+  display: flex; align-items: center; justify-content: center;
+}
+
+/* BV mode breadcrumb */
+#breadcrumb {
+  display: none; position: absolute; top: 10px; left: 10px; z-index: 1000;
+  background: rgba(15,15,26,0.9); border: 1px solid rgba(255,255,255,0.15);
+  border-radius: 20px; padding: 5px 14px; font-size: 0.78rem; color: #ccc;
+  cursor: pointer; align-items: center; gap: 6px;
+}
+#breadcrumb:hover { background: rgba(74,158,255,0.2); }
+
+@media (max-width: 768px) {
+  #main { flex-direction: column; }
+  #sidebar { width: 100%; min-width: 100%; max-height: 45vh; }
+  #sidebar.collapsed { max-height: 0; }
+  #map-container { flex: 1; }
+}
+</style>
+</head>
+<body>
+<div id="header">
+  <div>
+    <h1>Élections France</h1>
+    <div class="subtitle" id="header-sub">Chargement…</div>
+  </div>
+  <div class="controls">
+    <select id="electionSelect"><option>Chargement…</option></select>
+    <select id="viewSelect">
+      <option value="winner">Liste en tête</option>
+      <option value="participation">Participation</option>
+      <option value="heatmap">🌡 Heatmap</option>
+      <option value="abstention">Abstention</option>
+      <option value="liste">Score d'une liste →</option>
+    </select>
+    <select id="listeSelect" style="display:none"></select>
+  </div>
+</div>
+
+<div id="main">
+  <div id="map-container">
+    <div id="map"></div>
+    <div id="loading"><div class="spinner"></div><span>Chargement de la carte…</span></div>
+    <button id="toggleBtn">☰</button>
+    <div id="breadcrumb">← Toutes les communes</div>
+    <div id="legend"></div>
+    <div id="tooltip"></div>
+  </div>
+  <div id="sidebar">
+    <div id="sidebar-totals" class="s-section">
+      <p style="color:#555;font-size:0.8rem;">Sélectionnez une élection.</p>
+    </div>
+    <div id="sidebar-detail" class="s-section">
+      <p style="color:#555;font-size:0.8rem;">Cliquez sur une commune pour voir le détail.</p>
+    </div>
+  </div>
+</div>
+
+<script>
+// ============================================================
+// State
+// ============================================================
+const NUANCE_COLORS = {
+  LEXG: '#9b1c1c', LFI: '#e74c3c', LUG: '#e91e63', LUC: '#ff9800',
+  LUD: '#1565c0', LUXD: '#0d47a1', LEXD: '#1a237e',
+  LDG: '#c2185b', LDVG: '#d32f2f', LCOM: '#b71c1c',
+  LDVD: '#1976d2', LRC: '#283593', LRN: '#12005e',
+  LDIV: '#607d8b', LLP: '#37474f',
+};
+const NUANCE_LABELS = {
+  LEXG: 'Extrême gauche', LFI: 'France Insoumise', LUG: 'Union gauche',
+  LUC: 'Centre', LUD: 'Union droite', LUXD: 'Union extrême droite', LEXD: 'Extrême droite',
+};
+
+function nuanceColor(nuance) {
+  return NUANCE_COLORS[nuance] || '#607d8b';
+}
+
+let state = {
+  elections: [],
+  currentElection: null,
+  communes: {},          // { code_commune: { nom, participation, listes, gagnant… } }
+  communesGeo: null,     // GeoJSON FeatureCollection
+  view: 'winner',
+  highlightedNuance: null,
+  highlightedListe: null,
+  selectedCommune: null, // code_commune when zoomed in
+  bvData: null,          // GeoJSON from /api/bv/…
+  heatLayer: null,
+  mode: 'commune',       // 'commune' | 'bv'
+};
+
+let map, communeLayer, bvLayer, deptLayer;
+
+// ============================================================
+// Init
+// ============================================================
+async function init() {
+  initMap();
+
+  // Load elections list
+  const elections = await fetchJSON('/api/elections');
+  state.elections = elections;
+
+  const sel = document.getElementById('electionSelect');
+  sel.innerHTML = '';
+  for (const e of elections) {
+    const opt = document.createElement('option');
+    opt.value = e.id;
+    opt.textContent = e.label;
+    sel.appendChild(opt);
+  }
+  // Default to most recent muni
+  const muni = elections.find(e => e.id.includes('muni')) || elections[0];
+  if (muni) { sel.value = muni.id; state.currentElection = muni.id; }
+
+  sel.addEventListener('change', () => {
+    state.currentElection = sel.value;
+    state.communes = {};
+    state.mode = 'commune';
+    state.selectedCommune = null;
+    loadCommuneData();
+  });
+
+  document.getElementById('viewSelect').addEventListener('change', e => {
+    state.view = e.target.value;
+    if (state.view !== 'liste') {
+      state.highlightedListe = null;
+      state.highlightedNuance = null;
+      document.getElementById('listeSelect').style.display = 'none';
+    } else {
+      document.getElementById('listeSelect').style.display = 'inline-block';
+    }
+    refreshMap();
+  });
+
+  document.getElementById('listeSelect').addEventListener('change', e => {
+    state.highlightedListe = e.target.value;
+    state.view = 'liste';
+    refreshMap();
+  });
+
+  document.getElementById('toggleBtn').addEventListener('click', () => {
+    document.getElementById('sidebar').classList.toggle('collapsed');
+    setTimeout(() => map.invalidateSize(), 260);
+  });
+
+  document.getElementById('breadcrumb').addEventListener('click', exitBVMode);
+
+  // Load commune GeoJSON once
+  showLoading('Chargement des communes…');
+  state.communesGeo = await fetchJSON('/api/communes-geo');
+  document.getElementById('header-sub').textContent = `${state.communesGeo.features.length.toLocaleString('fr-FR')} communes`;
+
+  await loadCommuneData();
+}
+
+// ============================================================
+// Map
+// ============================================================
+function initMap() {
+  map = L.map('map', { zoomControl: true, preferCanvas: true })
+    .setView([46.5, 2.5], 6);
+
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}@2x.png', {
+    attribution: '© CARTO | data.gouv.fr',
+    maxZoom: 19,
+  }).addTo(map);
+
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}@2x.png', {
+    maxZoom: 19, pane: 'overlayPane', interactive: false,
+  }).addTo(map);
+}
+
+// ============================================================
+// Commune layer
+// ============================================================
+async function loadCommuneData() {
+  if (!state.currentElection) return;
+  showLoading('Chargement des résultats…');
+
+  state.communes = await fetchJSON(`/api/communes/${state.currentElection}`);
+
+  // Populate liste selector
+  const allListes = {};
+  for (const c of Object.values(state.communes)) {
+    for (const l of c.listes || []) {
+      if (!allListes[l.code]) allListes[l.code] = { code: l.code, nom: l.nom, nuance: l.nuance };
+    }
+  }
+  const sel = document.getElementById('listeSelect');
+  sel.innerHTML = '';
+  for (const [code, l] of Object.entries(allListes).sort((a,b) => a[0].localeCompare(b[0]))) {
+    const opt = document.createElement('option');
+    opt.value = code;
+    opt.textContent = code;
+    sel.appendChild(opt);
+  }
+
+  refreshCommuneLayer();
+  renderTotals();
+  hideLoading();
+}
+
+function refreshCommuneLayer() {
+  if (communeLayer) { map.removeLayer(communeLayer); communeLayer = null; }
+  if (state.heatLayer) { map.removeLayer(state.heatLayer); state.heatLayer = null; }
+
+  if (state.view === 'heatmap') {
+    drawHeatmap();
+    renderLegend();
+    return;
+  }
+
+  communeLayer = L.geoJSON(state.communesGeo, {
+    style: communeStyle,
+    onEachFeature: (feat, layer) => {
+      layer.on({
+        mouseover: e => onCommuneHover(e, feat),
+        mouseout: e => { communeLayer && communeLayer.resetStyle(e.target); hideTooltip(); },
+        mousemove: onMouseMove,
+        click: () => enterBVMode(feat.properties.code),
+      });
+    },
+  }).addTo(map);
+  renderLegend();
+}
+
+function communeStyle(feat) {
+  const code = feat.properties.code;
+  const c = state.communes[code];
+  let fillColor = '#1a1a2e';
+  let fillOpacity = 0.75;
+
+  if (c) {
+    if (state.view === 'winner') {
+      fillColor = c.gagnant_nuance ? nuanceColor(c.gagnant_nuance) : '#444';
+    } else if (state.view === 'participation') {
+      fillColor = gradColor(c.participation, 30, 80, '#1e3a5f', '#4a9eff');
+    } else if (state.view === 'abstention') {
+      fillColor = gradColor(c.abstention, 20, 70, '#1a0a0a', '#e74c3c');
+    } else if (state.view === 'liste' && state.highlightedListe) {
+      const l = c.listes?.find(x => x.code === state.highlightedListe);
+      fillColor = l ? gradColor(l.pct, 0, 60, '#111', '#4a9eff') : '#111';
+      fillOpacity = l ? 0.85 : 0.3;
+    }
+  }
+
+  return {
+    fillColor, fillOpacity,
+    weight: 0.3, color: 'rgba(255,255,255,0.15)',
+  };
+}
+
+function gradColor(val, min, max, colorLow, colorHigh) {
+  const t = Math.max(0, Math.min(1, (val - min) / (max - min)));
+  return lerpColor(colorLow, colorHigh, t);
+}
+
+function lerpColor(a, b, t) {
+  const ah = a.replace('#',''), bh = b.replace('#','');
+  const ar = parseInt(ah.slice(0,2),16), ag = parseInt(ah.slice(2,4),16), ab = parseInt(ah.slice(4,6),16);
+  const br = parseInt(bh.slice(0,2),16), bg = parseInt(bh.slice(2,4),16), bb = parseInt(bh.slice(4,6),16);
+  const r = Math.round(ar + (br-ar)*t).toString(16).padStart(2,'0');
+  const g = Math.round(ag + (bg-ag)*t).toString(16).padStart(2,'0');
+  const bl2 = Math.round(ab + (bb-ab)*t).toString(16).padStart(2,'0');
+  return `#${r}${g}${bl2}`;
+}
+
+function drawHeatmap() {
+  const points = [];
+  for (const [code, c] of Object.entries(state.communes)) {
+    const feat = state.communesGeo.features.find(f => f.properties.code === code);
+    if (!feat) continue;
+    // Centroid approximation from bbox
+    const coords = feat.geometry.type === 'Polygon'
+      ? feat.geometry.coordinates[0]
+      : feat.geometry.coordinates[0][0];
+    if (!coords || !coords.length) continue;
+    const lat = coords.reduce((s,p) => s+p[1], 0) / coords.length;
+    const lng = coords.reduce((s,p) => s+p[0], 0) / coords.length;
+    const intens = Math.max(0, Math.min(1, (c.participation - 30) / 55));
+    points.push([lat, lng, intens]);
+  }
+  state.heatLayer = L.heatLayer(points, {
+    radius: 18, blur: 14, maxZoom: 10,
+    gradient: { 0: '#1e3a5f', 0.3: '#4a9eff', 0.6: '#ffffbf', 0.85: '#f59e0b', 1: '#e74c3c' },
+  }).addTo(map);
+  renderLegend();
+}
+
+// ============================================================
+// BV mode (commune drill-down)
+// ============================================================
+async function enterBVMode(code_commune) {
+  if (!code_commune) return;
+  const commune = state.communes[code_commune];
+  if (!commune) return;
+
+  showLoading(`Chargement ${commune.nom}…`);
+  state.selectedCommune = code_commune;
+  state.mode = 'bv';
+
+  const data = await fetchJSON(`/api/bv/${state.currentElection}/${code_commune}`);
+  state.bvData = data;
+
+  // Remove commune layer
+  if (communeLayer) { map.removeLayer(communeLayer); communeLayer = null; }
+  if (state.heatLayer) { map.removeLayer(state.heatLayer); state.heatLayer = null; }
+
+  if (data.has_geometry) {
+    bvLayer = L.geoJSON(data, {
+      style: bvStyle,
+      onEachFeature: (feat, layer) => {
+        layer.on({
+          mouseover: e => onBVHover(e, feat),
+          mouseout: e => { bvLayer && bvLayer.resetStyle(e.target); hideTooltip(); },
+          mousemove: onMouseMove,
+          click: () => renderBVDetail(feat.properties),
+        });
+      },
+    }).addTo(map);
+    map.fitBounds(bvLayer.getBounds(), { padding: [30, 30] });
+  } else {
+    // No geometry: just show list on sidebar
+    renderBVDetail(null, data);
+  }
+
+  document.getElementById('breadcrumb').style.display = 'flex';
+  renderBVSummary(commune, data);
+  hideLoading();
+}
+
+function exitBVMode() {
+  state.mode = 'commune';
+  state.selectedCommune = null;
+  state.bvData = null;
+  if (bvLayer) { map.removeLayer(bvLayer); bvLayer = null; }
+  document.getElementById('breadcrumb').style.display = 'none';
+  document.getElementById('sidebar-detail').innerHTML =
+    '<p style="color:#555;font-size:0.8rem;">Cliquez sur une commune pour voir le détail.</p>';
+  refreshCommuneLayer();
+  map.setView([46.5, 2.5], 6);
+}
+
+function bvStyle(feat) {
+  const p = feat.properties;
+  let fillColor = '#222';
+  if (state.view === 'winner')
+    fillColor = p.gagnant_nuance ? nuanceColor(p.gagnant_nuance) : '#444';
+  else if (state.view === 'participation')
+    fillColor = gradColor(p.participation, 30, 80, '#1e3a5f', '#4a9eff');
+  else if (state.view === 'abstention')
+    fillColor = gradColor(p.abstention, 20, 70, '#1a0a0a', '#e74c3c');
+  else if (state.view === 'liste' && state.highlightedListe) {
+    const l = p.listes?.find(x => x.code === state.highlightedListe);
+    fillColor = l ? gradColor(l.pct, 0, 60, '#111', '#4a9eff') : '#111';
+  }
+  return { fillColor, fillOpacity: 0.85, weight: 0.5, color: 'rgba(255,255,255,0.4)' };
+}
+
+// ============================================================
+// Hover / tooltip
+// ============================================================
+function onCommuneHover(e, feat) {
+  e.target.setStyle({ weight: 1.5, color: '#fbbf24', fillOpacity: 0.95 });
+  const code = feat.properties.code;
+  const c = state.communes[code];
+  if (!c) return;
+  const w = c.listes?.[0];
+  showTooltip(`
+    <div class="tt">${c.nom} (${feat.properties.dep})</div>
+    <div class="ts">Participation : ${c.participation}%</div>
+    <div class="ts">${(c.exprimes||0).toLocaleString('fr-FR')} exprimés / ${(c.inscrits||0).toLocaleString('fr-FR')} inscrits</div>
+    ${w ? `<div class="tw" style="color:${nuanceColor(w.nuance)}">▶ ${w.code} — ${w.pct}%</div>` : ''}
+  `);
+}
+
+function onBVHover(e, feat) {
+  e.target.setStyle({ weight: 2, color: '#fbbf24', fillOpacity: 0.98 });
+  const p = feat.properties;
+  const w = p.listes?.[0];
+  showTooltip(`
+    <div class="tt">BV ${p.code_bv}</div>
+    <div class="ts">Participation : ${p.participation}%</div>
+    <div class="ts">${(p.exprimes||0).toLocaleString('fr-FR')} exprimés</div>
+    ${w ? `<div class="tw" style="color:${nuanceColor(w.nuance)}">▶ ${w.code} — ${w.pct}%</div>` : ''}
+  `);
+}
+
+function showTooltip(html) {
+  const tt = document.getElementById('tooltip');
+  tt.innerHTML = html;
+  tt.style.display = 'block';
+}
+function hideTooltip() { document.getElementById('tooltip').style.display = 'none'; }
+function onMouseMove(e) {
+  const tt = document.getElementById('tooltip');
+  tt.style.left = (e.containerPoint.x + 15) + 'px';
+  tt.style.top  = (e.containerPoint.y - 8)  + 'px';
+}
+
+// ============================================================
+// Sidebar rendering
+// ============================================================
+function renderTotals() {
+  const communes = Object.values(state.communes);
+  if (!communes.length) return;
+
+  const inscrits = communes.reduce((s,c) => s + (c.inscrits||0), 0);
+  const exprimes = communes.reduce((s,c) => s + (c.exprimes||0), 0);
+  const votants  = communes.reduce((s,c) => s + (c.votants||c.exprimes||0), 0);
+  const participation = inscrits ? (votants / inscrits * 100).toFixed(1) : '—';
+
+  // Aggregate votes by liste
+  const listeVoix = {};
+  for (const c of communes) {
+    for (const l of c.listes || []) {
+      listeVoix[l.code] = listeVoix[l.code] || { code: l.code, nom: l.nom, nuance: l.nuance, voix: 0 };
+      listeVoix[l.code].voix += l.voix;
+    }
+  }
+  const listes = Object.values(listeVoix).sort((a,b) => b.voix - a.voix);
+
+  const el = state.elections.find(e => e.id === state.currentElection);
+  const label = el ? el.label : state.currentElection;
+
+  let html = `<h2>${label}</h2>
+    <div class="stat-grid">
+      <div class="stat-card"><div class="v">${(inscrits/1e6).toFixed(1)}M</div><div class="l">Inscrits</div></div>
+      <div class="stat-card"><div class="v">${participation}%</div><div class="l">Participation</div></div>
+      <div class="stat-card"><div class="v">${(exprimes/1e6).toFixed(1)}M</div><div class="l">Exprimés</div></div>
+    </div>
+    <h3>Top listes (national)</h3>`;
+
+  for (const l of listes.slice(0, 12)) {
+    const pct = exprimes ? (l.voix / exprimes * 100).toFixed(1) : '0';
+    const color = nuanceColor(l.nuance);
+    const isHl = state.highlightedListe === l.code;
+    html += `<div class="result-row ${isHl?'hl':''}" onclick="filterListe('${l.code}')">
+      <div class="bg" style="width:${Math.min(parseFloat(pct)*1.5,95)}%;background:${color}"></div>
+      <div class="dot" style="background:${color}"></div>
+      <div class="name">${l.code}</div>
+      <div class="pct">${pct}%</div>
+      <div class="votes">${(l.voix/1e3).toFixed(0)}k</div>
+    </div>`;
+  }
+  document.getElementById('sidebar-totals').innerHTML = html;
+}
+
+function renderBVSummary(commune, data) {
+  const feats = data.features;
+  const inscrits = feats.reduce((s,f) => s + (f.properties.inscrits||0), 0);
+  const exprimes = feats.reduce((s,f) => s + (f.properties.exprimes||0), 0);
+  const votants  = feats.reduce((s,f) => s + (f.properties.votants||0), 0);
+  const part = inscrits ? (votants/inscrits*100).toFixed(1) : '—';
+
+  const listeVoix = {};
+  for (const f of feats) {
+    for (const l of f.properties.listes || []) {
+      listeVoix[l.code] = listeVoix[l.code] || { ...l, voix: 0 };
+      listeVoix[l.code].voix += l.voix;
+    }
+  }
+  const listes = Object.values(listeVoix).sort((a,b) => b.voix - a.voix);
+
+  let html = `<h2>${commune.nom}</h2>
+    <div class="stat-grid">
+      <div class="stat-card"><div class="v">${(inscrits).toLocaleString('fr-FR')}</div><div class="l">Inscrits</div></div>
+      <div class="stat-card"><div class="v">${part}%</div><div class="l">Participation</div></div>
+      <div class="stat-card"><div class="v">${feats.length}</div><div class="l">Bureaux</div></div>
+    </div>
+    <h3>Résultats — commune</h3>`;
+
+  for (const l of listes) {
+    const pct = exprimes ? (l.voix / exprimes * 100).toFixed(1) : '0';
+    const color = nuanceColor(l.nuance);
+    const isFirst = l === listes[0];
+    html += `<div class="result-row" onclick="filterListe('${l.code}')">
+      <div class="bg" style="width:${Math.min(parseFloat(pct)*1.5,95)}%;background:${color}"></div>
+      <div class="dot" style="background:${color}"></div>
+      <div class="name">${l.code}${isFirst?'<span class=badge>1ER</span>':''}</div>
+      <div class="pct">${pct}%</div>
+      <div class="votes">${l.voix.toLocaleString('fr-FR')}</div>
+    </div>`;
+  }
+  document.getElementById('sidebar-totals').innerHTML = html;
+}
+
+function renderBVDetail(props, fullData) {
+  if (!props && fullData) {
+    // No geometry: show full data table
+    renderBVSummary(state.communes[state.selectedCommune] || {nom:'—'}, fullData);
+    document.getElementById('sidebar-detail').innerHTML =
+      '<p style="color:#888;font-size:0.77rem;padding:4px 0;">Contours BV non disponibles pour cette commune.<br>Lancez <code>prepare_data.py --download-bv</code> pour les télécharger.</p>';
+    return;
+  }
+
+  const listes = props.listes || [];
+  const exprimes = props.exprimes || 1;
+
+  let html = `<h2>Bureau ${props.code_bv}</h2>
+    <div class="stat-grid">
+      <div class="stat-card"><div class="v">${(props.inscrits||0).toLocaleString('fr-FR')}</div><div class="l">Inscrits</div></div>
+      <div class="stat-card"><div class="v">${props.participation}%</div><div class="l">Participation</div></div>
+      <div class="stat-card"><div class="v">${(props.exprimes||0).toLocaleString('fr-FR')}</div><div class="l">Exprimés</div></div>
+    </div>
+    <h3>Résultats</h3>`;
+
+  for (const l of listes) {
+    const color = nuanceColor(l.nuance);
+    const isFirst = l === listes[0];
+    html += `<div class="result-row">
+      <div class="bg" style="width:${Math.min(l.pct*1.5,95)}%;background:${color}"></div>
+      <div class="dot" style="background:${color}"></div>
+      <div class="name">${l.code}${isFirst?'<span class=badge>1ER</span>':''}</div>
+      <div class="pct">${l.pct}%</div>
+      <div class="votes">${l.voix.toLocaleString('fr-FR')}</div>
+    </div>`;
+  }
+  document.getElementById('sidebar-detail').innerHTML = html;
+}
+
+// ============================================================
+// Legend
+// ============================================================
+function renderLegend() {
+  const lg = document.getElementById('legend');
+  if (state.view === 'winner') {
+    const seen = new Set();
+    for (const c of Object.values(state.communes)) if (c.gagnant_nuance) seen.add(c.gagnant_nuance);
+    let html = '<h4>Nuance en tête</h4>';
+    for (const [n, label] of Object.entries(NUANCE_LABELS)) {
+      if (!seen.has(n)) continue;
+      html += `<div class="leg-item"><div class="sw" style="background:${nuanceColor(n)}"></div><span>${label}</span></div>`;
+    }
+    // Show other nuances not in labels
+    for (const n of seen) {
+      if (NUANCE_LABELS[n]) continue;
+      html += `<div class="leg-item"><div class="sw" style="background:${nuanceColor(n)}"></div><span>${n}</span></div>`;
+    }
+    lg.innerHTML = html;
+  } else if (state.view === 'participation' || state.view === 'heatmap') {
+    lg.innerHTML = `<h4>Participation</h4>
+      <div class="grad-bar"><span>30%</span>
+        <div class="bar" style="background:linear-gradient(to right,#1e3a5f,#4a9eff)"></div>
+        <span>80%</span></div>`;
+  } else if (state.view === 'abstention') {
+    lg.innerHTML = `<h4>Abstention</h4>
+      <div class="grad-bar"><span>20%</span>
+        <div class="bar" style="background:linear-gradient(to right,#1a0a0a,#e74c3c)"></div>
+        <span>70%</span></div>`;
+  } else if (state.view === 'liste') {
+    lg.innerHTML = `<h4>${state.highlightedListe || '—'}</h4>
+      <div class="grad-bar"><span>0%</span>
+        <div class="bar" style="background:linear-gradient(to right,#111,#4a9eff)"></div>
+        <span>60%</span></div>`;
+  }
+}
+
+// ============================================================
+// Helpers
+// ============================================================
+function filterListe(code) {
+  state.highlightedListe = code;
+  state.view = 'liste';
+  document.getElementById('viewSelect').value = 'liste';
+  document.getElementById('listeSelect').value = code;
+  document.getElementById('listeSelect').style.display = 'inline-block';
+  refreshMap();
+  renderTotals();
+}
+
+function refreshMap() {
+  if (state.mode === 'commune') refreshCommuneLayer();
+  else if (bvLayer) bvLayer.setStyle(bvStyle);
+  renderLegend();
+}
+
+function showLoading(msg) {
+  const l = document.getElementById('loading');
+  l.querySelector('span').textContent = msg;
+  l.style.display = 'flex';
+}
+function hideLoading() { document.getElementById('loading').style.display = 'none'; }
+
+async function fetchJSON(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${r.status} ${url}`);
+  return r.json();
+}
+
+// ============================================================
+// Start
+// ============================================================
+document.addEventListener('DOMContentLoaded', init);
+</script>
+</body>
+</html>
